@@ -43,10 +43,12 @@ def generate_music(generator, conditioner,
     if CHORD_PROGRESSION is not None and NUM_BARS_TO_GENERATE != len(CHORD_PROGRESSION):
         raise ValueError("Length of NUM_BARS_TO_GENERATE must match length of CHORD_PROGRESSION")
     
-    model_type = getattr(opt, "model", "gan").lower()
+    model_type = opt.model.lower()
     if model_type not in {"gan", "vae"}:
+        print(f"Unsupported model type '{model_type}'. Expected 'gan' or 'vae'.")
         raise ValueError(f"Unsupported model '{model_type}'. Expected 'gan' or 'vae'.")
     if not is_dev and bucket_name is None:
+        print("bucket_name is required to download production model weights.")
         raise ValueError("bucket_name is required to download production model weights.")
 
     if is_dev: 
@@ -65,6 +67,7 @@ def generate_music(generator, conditioner,
             checkpoint_path = Path(temp_file.name)
         source_blob_name = f"{model_type}/{opt.genre}/model_weights_latest.pth"
         if not download_weight_from_gcs(bucket_name, source_blob_name, checkpoint_path):
+            print(f"Checkpoint not found in GCS at {source_blob_name}. Cannot proceed with generation.")
             raise FileNotFoundError(f"Checkpoint not found in GCS at {source_blob_name}. Cannot proceed with generation.")
     temporary_checkpoint_path = checkpoint_path
         
