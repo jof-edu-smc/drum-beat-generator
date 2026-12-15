@@ -1,5 +1,6 @@
-import os
 import tempfile
+from pathlib import Path
+
 import torch # type: ignore
 import random 
 import numpy as np # type: ignore
@@ -42,25 +43,46 @@ def generate_music(generator, conditioner,
     if CHORD_PROGRESSION is not None and NUM_BARS_TO_GENERATE != len(CHORD_PROGRESSION):
         raise ValueError("Length of NUM_BARS_TO_GENERATE must match length of CHORD_PROGRESSION")
     
-    if is_dev:
-        # Set checkpoint path to a local file for development
-        checkpoint_path = os.path.join("weights", f"{opt.genre}/model_weights_latest.pth")
-    else:
-        # Download the checkpoint from GCS to a temporary local file
-        with tempfile.NamedTemporaryFile(delete=False) as tmp:
-            checkpoint_path = tmp.name
-    
-    if checkpoint_path is None:
-        raise ValueError("checkpoint_path must be provided when TRAINING_ON is True.")
+    model_type = getattr(opt, "model", "gan").lower()
+    if model_type not in {"gan", "vae"}:
+        raise ValueError(f"Unsupported model '{model_type}'. Expected 'gan' or 'vae'.")
+    if not is_dev and bucket_name is None:
+        raise ValueError("bucket_name is required to download production model weights.")
 
-    if not os.path.isfile(checkpoint_path):
-        raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
-    if bucket_name is not None:
-        download_weight_from_gcs(bucket_name, f"{opt.genre}/model_weights_latest.pth", checkpoint_path)
-    print(f"Loading checkpoint {checkpoint_path}")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-    generator.load_state_dict(checkpoint["generator_state_dict"])
-    conditioner.load_state_dict(checkpoint["conditioner_state_dict"])
+    if is_dev: 
+        checkpoint_path = (
+            Path(__file__).resolve().parents[2]
+            / "backend"
+            / "weights"
+            / model_type
+            / opt.genre
+            / "model_weights_latest.pth"
+        )
+        print(f"Using local checkpoint path: {checkpoint_path}")
+    else:
+        # Download the checkpoint from GCS to a temporary file
+        with tempfile.NamedTemporaryFile(delete=False) as temp_file:
+            checkpoint_path = Path(temp_file.name)
+        source_blob_name = f"{model_type}/{opt.genre}/model_weights_latest.pth"
+        if not download_weight_from_gcs(bucket_name, source_blob_name, checkpoint_path):
+            raise FileNotFoundError(f"Checkpoint not found in GCS at {source_blob_name}. Cannot proceed with generation.")
+    temporary_checkpoint_path = checkpoint_path
+        
+    print(f"Loading checkpoint {temporary_checkpoint_path} for model type '{model_type}'...")
+    
+    try:
+        checkpoint = torch.load(temporary_checkpoint_path, map_location=device)
+    finally:
+        if not is_dev and temporary_checkpoint_path.exists():
+            temporary_checkpoint_path.unlink() 
+
+    if model_type == "vae":
+        generator.load_state_dict(checkpoint["model_state_dict"])
+    else:
+        if conditioner is None:
+            raise ValueError("A conditioner is required when opt.model is 'gan'.")
+        generator.load_state_dict(checkpoint["generator_state_dict"])
+        conditioner.load_state_dict(checkpoint["conditioner_state_dict"])
 
     max_attempts = max(10, NUM_BARS_TO_GENERATE * 20)
     attempts = 0
@@ -68,51 +90,75 @@ def generate_music(generator, conditioner,
     best_active = -1
 
     generator.eval()
-    conditioner.eval()
+    if conditioner is not None:
+        conditioner.eval()
 
     generated_bars = []
     print(f"Generating {NUM_BARS_TO_GENERATE} bars...")
-    while len(generated_bars) < NUM_BARS_TO_GENERATE and attempts < max_attempts:
-        pitch_slice = slice(opt.min_pitch, opt.max_pitch + 1)
-        pitch_h = opt.max_pitch - opt.min_pitch + 1
+    with torch.inference_mode():
+        while len(generated_bars) < NUM_BARS_TO_GENERATE and attempts < max_attempts:
+            pitch_slice = slice(opt.min_pitch, opt.max_pitch + 1)
+            pitch_h = opt.max_pitch - opt.min_pitch + 1
 
-        if custom_conditions is not None and len(generated_bars) == 0:
-            # Use only the final source bar as the first iteration's condition.
-            condition_bar = custom_conditions[-1].to(device=device, dtype=torch.float32)
-            if condition_bar.shape[-2] == 128:
-                condition_bar = condition_bar[:, pitch_slice, :]
-        elif custom_conditions is not None:
-            condition_bar = generated_bars[-1][pitch_slice, :].unsqueeze(0).to(device=device, dtype=torch.float32)
-        else:
-            if len(generated_bars) == 0:
-                condition_bar = torch.zeros((1, pitch_h, opt.w), device=device, dtype=torch.float32)
-            else:
+            if custom_conditions is not None and len(generated_bars) == 0:
+                # Use only the final source bar as the first iteration's condition.
+                condition_bar = custom_conditions[-1].to(device=device, dtype=torch.float32)
+                if condition_bar.shape[-2] == 128:
+                    condition_bar = condition_bar[:, pitch_slice, :]
+            elif custom_conditions is not None:
                 condition_bar = generated_bars[-1][pitch_slice, :].unsqueeze(0).to(device=device, dtype=torch.float32)
+            else:
+                if len(generated_bars) == 0:
+                    condition_bar = torch.zeros((1, pitch_h, opt.w), device=device, dtype=torch.float32)
+                else:
+                    condition_bar = generated_bars[-1][pitch_slice, :].unsqueeze(0).to(device=device, dtype=torch.float32)
 
-        condition_bar = to_conditioner_input(condition_bar)
-        bsz = condition_bar.size(0)
-        z_noise = (torch.randn(1, opt.latent_dim) * creativity).to(device)
-        c4, c3, c2, c1 = conditioner(condition_bar)
-        chord_condition = torch.zeros((bsz, 13), device=device, dtype=torch.float32)
+            condition_bar = to_conditioner_input(condition_bar)
+            bsz = condition_bar.size(0)
+            z_noise = torch.randn((bsz, opt.latent_dim), device=device) * creativity
+            chord_condition = torch.zeros((bsz, 13), device=device, dtype=torch.float32)
 
-        fake_bar = generator(z_noise, c1=c1, c2=c2, c3=c3, c4=c4, chords=chord_condition)
+            if model_type == "vae":
+                logits = generator.decode(
+                    z_noise,
+                    conditioned_bar=condition_bar,
+                    chords=chord_condition,
+                )
+                fake_bar = torch.sigmoid(logits).squeeze(1)
+            else:
+                if conditioner is None:
+                    raise ValueError("A conditioner is required when opt.model is 'gan'.")
+                c4, c3, c2, c1 = conditioner(condition_bar)
+                fake_bar = generator(
+                    z_noise,
+                    c1=c1,
+                    c2=c2,
+                    c3=c3,
+                    c4=c4,
+                    chords=chord_condition,
+                )
 
-        full_bar = torch.zeros((bsz, 128, opt.w), device=device, dtype=fake_bar.dtype)
-        full_bar[:, pitch_slice, :] = fake_bar
-        active = (full_bar[:, pitch_slice, :] > 0.35).sum().item()
+            full_bar = torch.zeros((bsz, 128, opt.w), device=device, dtype=fake_bar.dtype)
+            full_bar[:, pitch_slice, :] = fake_bar
+            active = (full_bar[:, pitch_slice, :] > 0.35).sum().item()
 
-        if active > best_active:
-            best_active = active
-            best_bar = full_bar.squeeze(0).detach().cpu()
+            if active > best_active:
+                best_active = active
+                best_bar = full_bar.squeeze(0).detach().cpu()
 
-        if active < 3:
+            if active < 3:
+                attempts += 1
+                if attempts >= max_attempts - 1 and best_bar is not None:
+                    generated_bars.append(best_bar)
+                continue
+
             attempts += 1
-            if attempts >= max_attempts - 1 and best_bar is not None:
-                generated_bars.append(best_bar)
-            continue
-
-        attempts += 1
-        generated_bars.append(full_bar.squeeze(0).detach().cpu())
+            generated_bars.append(full_bar.squeeze(0).detach().cpu())
         
     print(f"Generated {len(generated_bars)} bars after {attempts} attempts.")
+    #prepend custom_conditions to the generated bars if they exist
+    if custom_conditions is not None:
+        generated_bars = custom_conditions + generated_bars
+        print(f"Prepended {len(custom_conditions)} custom condition bars. Total bars: {len(generated_bars)}")
+    print(f"Final generated bars: {len(generated_bars)}")
     return generated_bars

@@ -12,7 +12,8 @@ export default function GenerationForm({
   setNumBars,
   loading,
   statusMessage,
-  onSubmit
+  onSubmit,
+  isAuthenticated
 }) {
   return (
     <form onSubmit={onSubmit} className="bg-slate-800/50 border border-slate-700/60 rounded-xl p-6 shadow-xl space-y-6">
@@ -36,7 +37,7 @@ export default function GenerationForm({
 
         <div>
           <label className="block text-sm font-medium text-slate-300 mb-2">
-            Level of Creativity (Noise Multiplier): <span className="text-indigo-400 font-bold">{creativity}</span>
+            Level of Creativity: <span className="text-indigo-400 font-bold">{creativity}</span>
           </label>
           <input
             type="range"
@@ -76,9 +77,14 @@ export default function GenerationForm({
       </div>
 
       <div className="pt-4 border-t border-slate-700 flex justify-end">
+        {!isAuthenticated && (
+          <p className="text-sm text-red-400 mr-4" style={{ padding: '0.5rem' }}>
+            Please use "Sign in with Google" to generate a MIDI track.
+          </p>
+        )}
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || !isAuthenticated}
           className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-6 py-3 rounded-lg shadow-lg transition flex items-center space-x-2 disabled:opacity-50"
         >
           {loading ? (

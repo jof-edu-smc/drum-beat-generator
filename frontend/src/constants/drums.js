@@ -1,7 +1,8 @@
 export const GENRES = [
-  "All", "Country", "Dubstep", "Electro House", "Electronic", "Funk", 
-  "Hip Hop", "Indie", "Jazz", "Modern RnB", "Orchestral", "Other Genre", 
-  "Rock", "Tech House", "Urban",  "World"
+  "All", 
+  "Electronic",
+  "Hip Hop",
+  "Rock",
 ];
 
 const DEFAULT_ENVELOPE = {

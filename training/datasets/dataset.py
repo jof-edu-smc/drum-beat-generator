@@ -1,9 +1,7 @@
 import os
-import csv
 import json
 import torch # type: ignore
 import numpy as np # type: ignore
-import hashlib
 import pretty_midi # type: ignore
 from torch.utils.data import Dataset # type: ignore
 from pathlib import Path
@@ -22,43 +20,45 @@ class DrumDataset(Dataset):
         self.genre = genre_filter.lower() if genre_filter != 'all' else 'all'
         self.available_genres = set()
         
-        with open(self.metadata_path, 'r') as f:
-            self.metadata = json.load(f)
-            if self.metadata is None:
-                raise ValueError(f"Metadata file {self.metadata_path} is empty or not properly formatted.")
-            
-        print(f"Initializing DrumDataset with metadata from {self.metadata_path} and genre filter '{self.genre}' from {len(self.metadata['files'])} files.")
+        # with open(self.metadata_path, 'r') as f:
+        #     self.metadata = json.load(f)
+        #     if self.metadata is None:
+        #         raise ValueError(f"Metadata file {self.metadata_path} is empty or not properly formatted.")
+        
+        self.metadata = self._load_metadata(self.metadata_path)
+        if self.metadata is None:
+            raise ValueError(f"Metadata file {self.metadata_path} is empty or not properly formatted.")
+        
         self.available_genres = self.metadata.get('list_of_genres', [])
         metadata_directory = Path(self.metadata_path).resolve().parent
+        print(f"Initializing DrumDataset with metadata from {metadata_directory} and genre filter '{self.genre}' from {len(self.metadata['files'])} files.")
         self.dataset = [] 
         self.invalid_dataset = []  # To keep track of invalid MIDI files
         
         for item in self.metadata['files']:
-            midi_path = item['midi_path']
-    
+            midi_path = metadata_directory / item['midi_path']
             lowercase_genre = item['genre'].lower()
-            if not os.path.isabs(midi_path) and metadata_directory not in Path(midi_path).resolve().parents:
-                midi_path = str(metadata_directory / midi_path)
-                print(f"Resolved MIDI path: {midi_path}")
+            # if not os.path.isabs(midi_path) and metadata_directory not in Path(midi_path).resolve().parents:
+            #     midi_path = str(metadata_directory / midi_path)
+            #     print(f"Resolved MIDI path: {midi_path}")
             if self.genre != 'all' and self.genre not in lowercase_genre:
                 continue
             
             info = {
                 'bar': np.zeros((1, 128, 16), dtype=np.float32),  # Placeholder for the tensor
-                'src_midi_file': midi_path,
+                'src_midi_file': str(midi_path),
                 'genre': lowercase_genre,
                 'drums': item['drums'],
                 'tempo': item.get('tempo', 120),
                 'time_signature': item.get('time_signature', '4/4'),
             }
             
-            
             if info['time_signature'] is None:
                 info['time_signature'] = '4/4' 
             
             if info['tempo'] is None:
                 info['tempo'] = 120
-                
+            
             try:
                 # Commenting out since Dataset appends zeros to files too short to be processed, and this check is redundant with the process_midi_to_tensor_list method.
                 # midi_data = pretty_midi.PrettyMIDI(midi_path)
@@ -85,6 +85,36 @@ class DrumDataset(Dataset):
                         
         print(f"Processing & Validation complete. {len(self.dataset)} valid MIDI Bars converted to tensors, {len(self.invalid_dataset)} invalid MIDI files.")
 
+    def _load_metadata(self, metadata_path):
+        if '.csv' in metadata_path.name:
+            import pandas as pd # type: ignore
+            df = pd.read_csv(metadata_path)
+            # Take Style column, convert to lowercase, and remove anything after /
+            df['style'] = df['style'].str.lower().str.split('/').str[0]
+                
+            files = []
+            for _, row in df.iterrows():
+                
+                files.append({
+                    'midi_path': row['midi_filename'],
+                    'genre': row['style'],
+                    'drums': row['drummer'],
+                    'tempo': row.get('tempo', 120),
+                    'time_signature': row.get('time_signature', '4/4'),
+                    'split': row.get('split', 'train'),
+                })
+            metadata = {
+                'files': files,
+                'list_of_genres': df['style'].unique().tolist()
+            }
+            print(f"Found {len(metadata['files'])} entries in CSV metadata. Genres: {metadata['list_of_genres']}")
+            return metadata
+        elif '.json' in metadata_path.name:
+            with open(metadata_path, 'r') as f:
+                metadata = json.load(f)
+            return metadata
+        else:
+            raise ValueError(f"Unsupported metadata file format: {metadata_path}")
 
     def process_midi_to_tensor_list(self, midi_path, info, stride=16):
         """
@@ -94,8 +124,11 @@ class DrumDataset(Dataset):
             - stride: Number of time steps to move for each new bar segment (default: 16, which corresponds to 1 bar at 16th note resolution).
         Returns: A list of PyTorch tensors, each with shape (1, 128, 16), representing 1-bar segments of the MIDI file without applying Groove-specific quantization.
         """
-        midi_data = pretty_midi.PrettyMIDI(midi_path)
-
+        try: 
+            midi_data = pretty_midi.PrettyMIDI(midi_path)
+        except FileNotFoundError as e:
+            print(f"MIDI file not found {midi_path}: {e}")
+            return []
         tempo = info.get('tempo', 120)
         step_duration = (60.0 / tempo) / 4.0
 
@@ -124,8 +157,9 @@ class DrumDataset(Dataset):
         for start_idx in range(0, total_steps - 15, stride):
             bar_slice = master_matrix[:, start_idx:start_idx + 16]
             bar_tensor = torch.from_numpy(bar_slice).unsqueeze(0).to(self.device)
+            # print(f"Processed bar tensor shape: {bar_tensor.shape} from MIDI file: {midi_path}")
             tensor_list.append(bar_tensor)
-
+        
         return tensor_list
 
     def save_bars(self, bars, item, target_split):

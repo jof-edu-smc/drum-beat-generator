@@ -47,8 +47,15 @@ export default function MidiEditor({
     (latest, { note }) => Math.max(latest, note.time + note.duration),
     0
   );
-  const maxDuration = Math.max(midiData?.duration ?? 0, noteEnd, 4);
+  
+  const requestedBars = Math.max(1, Number(numBars) || 1);
+  const midiBars = Math.ceil((midiData?.duration ?? 0) / 2);
+  const noteBars = Math.ceil(noteEnd / 2);
+  const activeBars = Math.max(requestedBars, midiBars, noteBars, 1);
+  const maxDuration = activeBars * 2;
   const existingBars = Math.max(1, Math.ceil((midiData?.duration ?? 0) / 2));
+
+  // console.log(`MidiEditor: requestedBars=${requestedBars}, midiBars=${midiBars}, noteBars=${noteBars}, activeBars=${activeBars}, maxDuration=${maxDuration}, existingBars=${existingBars}`);
   const selected = selectedNote
     ? midiData?.tracks[selectedNote.trackIndex]?.notes[selectedNote.noteIndex]
     : null;
@@ -186,7 +193,7 @@ export default function MidiEditor({
               <div
                 key={lane.name}
                 className="midi-roll__lane midi-roll__lane--rainbow"
-                style={{ '--lane-hue': `${laneIndex * 17}` }}
+                style={{ '--lane-hue': `${laneIndex * 17}`  }}
               >
                 <span className="midi-roll__label" title={`${lane.instrument} (${lane.name})`}>
                   {lane.instrument}
@@ -194,6 +201,7 @@ export default function MidiEditor({
                 <div
                   className="midi-roll__track"
                   data-midi={lane.midi}
+                  style={{ '--num-bars': activeBars }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     const bounds = event.currentTarget.getBoundingClientRect();

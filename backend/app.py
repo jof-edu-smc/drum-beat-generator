@@ -13,6 +13,7 @@ from google.auth.transport import requests as google_requests # type: ignore
 from google.oauth2 import id_token as google_id_token # type: ignore
 from google.cloud import storage # type: ignore
 from models.gan import Generator, Conditioner
+from models.vae import DrumVAE, DrumVAEConfig
 from utilities.generate import generate_music
 from utilities.files import (
     append_gan_tensor_to_drums,
@@ -35,7 +36,7 @@ STATIC_DIR = str(APP_DIR)
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 GENERATION_SERVICE_URL = os.getenv(
     "GENERATION_SERVICE_URL",
-    "http://127.0.0.1:5001/api/internal/generate",
+    "http://127.0.0.1:5002/api/internal/generate",
 )
 RATE_LIMIT = int(os.getenv("API_RATE_LIMIT", "60"))
 RATE_WINDOW_SECONDS = 60
@@ -52,6 +53,7 @@ W = int(os.getenv("W", "16"))
 CHORD_DIM = int(os.getenv("CHORD_DIM", "0"))
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 DEV = os.getenv("DEV", "False").lower() in {"1", "true", "yes", "on"}
+MODEL = os.getenv("MODEL", "gan").lower()
 
 request_times: defaultdict[str, deque[float]] = defaultdict(deque)
 
@@ -65,7 +67,6 @@ app.wsgi_app = ProxyFix(
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
 CORS(app, resources={r"/api/*": {"origins": [origin.strip() for origin in allowed_origins]}}, supports_credentials=True)
-
 
 def authenticate_user():
     authorization = request.headers.get("Authorization", "")
@@ -130,7 +131,7 @@ def frontend_generate():
     
     authentication_error = authenticate_user()
     if authentication_error:
-        return authentication_error
+        return authentication_error 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"error": "A JSON object is required."}), 400
@@ -168,6 +169,7 @@ def generate():
     # midi_url: midiUrl || ''
     # ===========================================
     payload = request.get_json(silent=True)
+    print(f"Received payload for generation: {payload}")
     if not isinstance(payload, dict):
         return jsonify({"error": "A JSON object is required."}), 400
     
@@ -180,20 +182,31 @@ def generate():
         num_bars = int(payload.get("num_bars", 4))
         midi_url = payload.get("midi_url", None)
         
-        generator = Generator(
-            min_pitch=MIN_PITCH,
-            max_pitch=MAX_PITCH,
-            w=W,
-            latent_dim=LATENT_DIM,
-            chord_dim=CHORD_DIM,
-        )
-        conditioner = Conditioner(
-            min_pitch=MIN_PITCH, 
-            max_pitch=MAX_PITCH,
-            w=W
-        )
-        generator.to(DEVICE)
-        conditioner.to(DEVICE)
+        if MODEL == "vae":
+            generator = DrumVAE(
+                DrumVAEConfig(
+                    input_shape=(1, MAX_PITCH - MIN_PITCH + 1, W),
+                    latent_dim=LATENT_DIM,
+                )
+            ).to(DEVICE)
+            conditioner = None
+            
+        elif MODEL == "gan":
+            generator = Generator(
+                min_pitch=MIN_PITCH,
+                max_pitch=MAX_PITCH,
+                w=W,
+                latent_dim=LATENT_DIM,
+                chord_dim=CHORD_DIM,
+            ).to(DEVICE)
+            
+            conditioner = Conditioner(
+                min_pitch=MIN_PITCH,
+                max_pitch=MAX_PITCH,
+                w=W
+            ).to(DEVICE)
+        else:
+            raise ValueError(f"Unsupported model '{MODEL}'. Expected 'gan' or 'vae'.")
         
         source_midi_path = None
         if midi_url:
@@ -226,9 +239,11 @@ def generate():
                 "w": W,
                 "latent_dim": LATENT_DIM,
                 "chord_dim": CHORD_DIM,
-                "genre": genre
+                "genre": genre,
+                "model": MODEL,
             })(),
             device=DEVICE,
+            is_dev=DEV,
             NUM_BARS_TO_GENERATE=num_bars,
             CHORD_PROGRESSION=None,
             creativity=creativity,
@@ -278,9 +293,14 @@ def generate():
 def serve_generated_audio_files_from_gcs(filename: str):
     # Serves audio files from GCS for production purposes. In development, audio files are served directly from the local filesystem.
     if DEV:
-        abort(404)
+        local_path = Path(__file__).parent / "frontend" / "static" / "audio" / filename
+        print(local_path)
+        if local_path.exists() and local_path.is_file():
+            return send_file(local_path, mimetype="audio/wav")
+        else:
+            return jsonify({"error": "Requested audio file not found in development environment."}), 404
     try:
-        print(f"Requesting audio file: {filename} from GCS bucket: {GCS_DRUM_SAMPLES}")
+        # print(f"Requesting audio file: {filename} from GCS bucket: {GCS_DRUM_SAMPLES}")
         return get_audio_file_for_sampler(filename, GCS_DRUM_SAMPLES)
     except Exception as e:
         app.logger.exception("Error while serving generated audio files from GCS")
@@ -289,10 +309,14 @@ def serve_generated_audio_files_from_gcs(filename: str):
 @app.get("/api/midi/<path:filename>")
 def serve_generated_midi(filename: str):
     if DEV:
-        # If DEV uses a local path, handle it here or abort
-        abort(404)
+        # If DEV uses a local path, handle it here and serve the file directly from the local filesystem.
+        local_path = APP_DIR / filename
+        if local_path.exists() and local_path.is_file():
+            return send_file(local_path, mimetype="audio/midi")
+        else:
+            return jsonify({"error": "Requested MIDI file not found in development environment."}), 404
     try:
-        print(f"Requesting MIDI file: {filename} from GCS bucket: {GCS_GENERATED_MIDI}")
+        # print(f"Requesting MIDI file: {filename} from GCS bucket: {GCS_GENERATED_MIDI}")
         return get_midi_file_from_gcs(filename, GCS_GENERATED_MIDI)
     except Exception as e:
         print(f"Error streaming MIDI from GCS: {e}")

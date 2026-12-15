@@ -1,24 +1,22 @@
-import torch
-from torch import nn
+import torch # type: ignore
+from torch import nn # type: ignore
 
-# MODEL ARCHITECTURE 
-def standard_gan_loss(D_out_real, D_out_fake):
-    """Standard Minimax BCE Loss for GANs"""
+def standard_gan_loss(D_out_real, D_out_fake, label_smoothing=0.1):
+    """Minimax BCE Loss with optional one-sided label smoothing on real targets."""
     criterion = nn.BCELoss()
 
-    # Create target tensors filled with 1s (real) and 0s (fake)
-    real_targets = torch.ones_like(D_out_real)
+    real_value = 1.0 - label_smoothing
+    real_targets = torch.full_like(D_out_real, real_value)
+    smooth_g_targets = torch.ones_like(D_out_fake)
     fake_targets = torch.zeros_like(D_out_fake)
 
-    # Discriminator loss: How well did it classify real as 1 and fake as 0?
     D_loss_real = criterion(D_out_real, real_targets)
     D_loss_fake = criterion(D_out_fake, fake_targets)
     D_loss = D_loss_real + D_loss_fake
 
-    # Generator loss: How well did it trick the Discriminator into guessing 1?
-    G_loss_bce = criterion(D_out_fake, real_targets)
+    G_loss_bce = criterion(D_out_fake, smooth_g_targets)
 
-    return D_loss, G_loss_bce
+    return D_loss, G_loss_bce, D_loss_real, D_loss_fake
 
 def feature_matching_loss(real_data, fake_data, f_real, f_fake, lambda_1=0.1, lambda_2=1.0):
     """
@@ -37,4 +35,13 @@ def feature_matching_loss(real_data, fake_data, f_real, f_fake, lambda_1=0.1, la
     l2_features = torch.sum((mean_f_real - mean_f_fake) ** 2)
     
     return (lambda_1 * l2_raw_data) + (lambda_2 * l2_features)
-    
+
+def mode_seeking_loss(z1, z2, fake1, fake2, eps=1e-5):
+    """
+    Encourages distinct latent vectors z1, z2 to produce distinct outputs
+    under the exact same conditioning bar. Returns a loss to MINIMIZE.
+    """
+    lz = torch.mean(torch.abs(fake1 - fake2), dim=(1, 2)) / (
+        torch.mean(torch.abs(z1 - z2), dim=1) + eps
+    )
+    return 1.0 / (torch.mean(lz) + eps)
