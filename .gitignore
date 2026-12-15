@@ -3,8 +3,8 @@
 **/audio
 **/wandb
 **/weights
-**.mid
 **/Apple
+**/groove
 **/metadata.json
 **/checkpoints
 **.pdf
