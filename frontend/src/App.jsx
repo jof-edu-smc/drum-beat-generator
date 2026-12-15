@@ -26,6 +26,7 @@ export default function App() {
   const [statusMessage, setStatusMessage] = useState('');
   const [authToken, setAuthToken] = useState('');
   const [user, setUser] = useState(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   const transportStopRef = useRef(null);
   const samplerRef = useRef(null);
@@ -114,14 +115,11 @@ export default function App() {
       setView('editor');
     } catch (err) {
       console.warn('Backend offline. Loading demo fallback structure...', err);
-      setTimeout(() => {
+      setTimeout(async () => {
+        const FALLBACK_MIDI_URL = new URL('./assets/midi/MachineLearningTesting_4Bars.mid', import.meta.url).href;
+        setMidiUrl(FALLBACK_MIDI_URL);
+        await loadMidiFromUrl(FALLBACK_MIDI_URL);
         setLoading(false);
-        const mockMidi = new Midi();
-        const track = mockMidi.addTrack();
-        track.addNote({ midi: 36, time: 0, duration: 0.25, velocity: 0.9 });
-        track.addNote({ midi: 38, time: 1, duration: 0.25, velocity: 0.8 });
-        track.addNote({ midi: 42, time: 0.5, duration: 0.1, velocity: 0.6 });
-        setMidiData(mockMidi);
         setView('editor');
       }, 1000);
     }
@@ -130,11 +128,13 @@ export default function App() {
   const handleAuthenticated = useCallback((token, authenticatedUser) => {
     setAuthToken(token);
     setUser(authenticatedUser);
+    setIsAuthenticated(true);
   }, []);
 
   const handleSignedOut = useCallback(() => {
     setAuthToken('');
     setUser(null);
+    setIsAuthenticated(false);
   }, []);
 
   const onBackToParams = () => {
@@ -150,6 +150,7 @@ export default function App() {
       setMidiData(midi);
     } catch (e) {
       console.warn('Could not fetch remote MIDI, creating template.', e);
+      // Fallback to MIDI file in assets folder if the fetch fails
       setMidiData(new Midi());
     }
   };
@@ -316,6 +317,7 @@ export default function App() {
             loading={loading}
             statusMessage={statusMessage}
             onSubmit={handleGenerate}
+            isAuthenticated={isAuthenticated}
           />
         ) : (
           <MidiEditor
