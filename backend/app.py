@@ -287,7 +287,7 @@ def generate():
         
     
     except (TypeError, ValueError):
-        return jsonify({"error": "Invalid generation parameters."}), 400
+        return jsonify({"error": "Error during generation attempt."}), 400
     
 @app.get("/api/sampler/<path:filename>")
 def serve_generated_audio_files_from_gcs(filename: str):
