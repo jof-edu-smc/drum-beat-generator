@@ -33,11 +33,12 @@ def trigger_training():
     print(f"Genre: {os.getenv('GENRE', 'all')}")
     print(f"Dataset: {os.getenv('DATASET', 'Apple')}")
     print(f"Dev mode: {DEV}")
+    print(type(DEV))
     try:    
         opt.genre = os.getenv("GENRE", "all").lower()
         opt.dataset = os.getenv("DATASET", "Apple")
         opt.epochs = int(os.getenv("EPOCHS", "25"))
-        opt.dev = DEV
+        opt.dev = bool(DEV)
     except ValueError as e:
         raise ValueError(f"Invalid value in payload: {e}")
     except KeyError as e:
