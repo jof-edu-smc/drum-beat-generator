@@ -18,7 +18,6 @@ from utilities.generate import generate_music
 from utilities.files import (
     append_gan_tensor_to_drums,
     save_gan_tensor_to_drums,
-    generate_gcs_url,
     process_midi_to_tensor_list,
 )
 from utilities.midi import get_midi_file_from_gcs
