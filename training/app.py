@@ -29,7 +29,10 @@ os.makedirs(LOCAL_CHECKPOINT_DIR, exist_ok=True)
 
 def trigger_training():
     opt = Opt()
-    
+    print("Starting training with the following configuration:")
+    print(f"Genre: {os.getenv('GENRE', 'all')}")
+    print(f"Dataset: {os.getenv('DATASET', 'Apple')}")
+    print(f"Dev mode: {DEV}")
     try:    
         opt.genre = os.getenv("GENRE", "all").lower()
         opt.dataset = os.getenv("DATASET", "Apple")
@@ -54,7 +57,7 @@ def trigger_training():
         except Exception as e:
             LOGGER.exception("Training job failed with error: %s", str(e))
             raise RuntimeError(f"Training job failed with error: {str(e)}")
-    else:
+    elif opt.dev:
         try:
             # In development mode, use a local dataset path
             local_dataset_path = Path(__file__).resolve().parent / "datasets" / opt.dataset
