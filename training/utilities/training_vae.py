@@ -138,9 +138,6 @@ def train_vae(
     if len(val_dataloader) == 0:
         raise ValueError("Validation dataloader is empty; no validation batches were produced.")
 
-    checkpoint_dir = getattr(opt, "checkpoint_dir", Path(getattr(opt, "local_checkpoint_dir", "/tmp")) / "checkpoints")
-    os.makedirs(checkpoint_dir, exist_ok=True)
-
     checkpoints: list[str] = []
     best_val_loss = float("inf")
     train_start_time = time.time()
@@ -306,7 +303,7 @@ def train_vae(
             datestamp = time.strftime("%Y%m%d-%H%M%S")
             tag = "best" if is_best else "ckpt"
             ckpt_name = f"{opt.genre}_vae_e{epoch_num + 1}_{tag}_{val_recon:.4f}_{datestamp}.pth"
-            ckpt_path = os.path.join(checkpoint_dir, ckpt_name)
+            ckpt_path = os.path.join(opt.checkpoint_dir, ckpt_name)
             torch.save(
                 {
                     "epoch": epoch_num + 1,

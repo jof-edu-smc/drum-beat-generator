@@ -25,9 +25,6 @@ WANDB_MODE = os.getenv("WANDB_MODE", "offline")
 DEV = (os.getenv("DEV", "False").lower() == "true")  
 print(DEV)
 
-LOCAL_CHECKPOINT_DIR = f"/tmp/{TRAINING_DATA_BUCKET}"
-os.makedirs(LOCAL_CHECKPOINT_DIR, exist_ok=True)
-
 def trigger_training():
     opt = Opt()
     print("Starting training with the following configuration:")
@@ -40,13 +37,14 @@ def trigger_training():
         opt.dataset = os.getenv("DATASET", "Apple")
         opt.epochs = int(os.getenv("EPOCHS", "25"))
         opt.dev = DEV
+        opt.model = os.getenv("MODEL", "gan").lower()
+        opt.fine_tuned = (os.getenv("FINE_TUNED", "False").lower() == "true")
     except ValueError as e:
         raise ValueError(f"Invalid value in payload: {e}")
     except KeyError as e:
         raise KeyError(f"Missing key in payload: {e}")
     
     if not opt.dev:
-        raise NotImplementedError("Production mode is not implemented yet. Please set DEV=True for development mode.")
         try:
             with tempfile.TemporaryDirectory() as temporary_directory:
                 stage_dir = Path(temporary_directory) / "dataset"
@@ -61,7 +59,6 @@ def trigger_training():
             LOGGER.exception("Training job failed with error: %s", str(e))
             raise RuntimeError(f"Training job failed with error: {str(e)}")
     elif opt.dev:
-        raise NotImplementedError("Development mode is not implemented yet. Please set DEV=False for production mode.")
         try:
             # In development mode, use a local dataset path
             local_dataset_path = Path(__file__).resolve().parent / "datasets" / opt.dataset

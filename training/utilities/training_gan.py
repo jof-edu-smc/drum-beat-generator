@@ -322,7 +322,7 @@ def train(
             datestamp = time.strftime("%Y%m%d-%H%M%S")
             print(f"New best model found at epoch {epoch_num + 1} with val G_fm: {val_g_fm:.4f}. Saving checkpoint at {datestamp}.")
             best_val_g_fm = val_g_fm
-            checkpoint_path = os.path.join(opt.checkpoint_dir, f"{opt.genre}_e{epoch_num + 1}_{fm_tag}_{datestamp}.pth")
+            checkpoint_path = os.path.join(opt.checkpoint_dir, f"{opt.genre}_gan_e{epoch_num + 1}_{fm_tag}_{datestamp}.pth")
             torch.save(checkpoint, checkpoint_path)
             checkpoints.append(checkpoint_path)
             
