@@ -1,8 +1,8 @@
 export const GENRES = [
-  "All", 
-  "Electronic",
-  "Hip Hop",
-  "Rock",
+  "All"
+  // "Electronic",
+  // "Hip Hop",
+  // "Rock",
 ];
 
 const DEFAULT_ENVELOPE = {

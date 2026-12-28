@@ -66,6 +66,7 @@ def run_training(opt: Opt) -> None:
         "dataset": os.getenv("DATASET", ""),
         "model": os.getenv("MODEL", "gan")
     }
+    
     if keys_for_training["model"].lower() == "vae":
         required_keys = [
             "epochs", "batch_size", "learning_rate", 
@@ -88,7 +89,7 @@ def run_training(opt: Opt) -> None:
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
-    model_type = getattr(opt, "model", "gan").lower()
+    model_type = keys_for_training["model"].lower()
     if model_type not in {"gan", "vae"}:
         raise ValueError(f"Unsupported model '{model_type}'. Expected 'gan' or 'vae'.")
 
@@ -125,7 +126,7 @@ def run_training(opt: Opt) -> None:
     print(f"Training dataloader batches: {len(train_dataloader)}, Evaluation dataloader batches: {len(eval_dataloader)}")
 
     Path(opt.checkpoint_dir).mkdir(parents=True, exist_ok=True)
-    
+    # VAE Training
     if model_type == "vae":
         model = DrumVAE(
             DrumVAEConfig(
@@ -133,7 +134,24 @@ def run_training(opt: Opt) -> None:
                 latent_dim=opt.latent_dim,
             )
         ).to(device)
+        
+        if opt.fine_tuned:
+            print(f"Attempting to load pre-trained VAE weights for genre '{opt.genre}' from gs://{opt.bucket_name_model_weights}/{opt.model}/{opt.genre}/model_weights_latest.pth")
+            checkpoint_path = f"{opt.local_checkpoint_dir}/{opt.model}/{opt.genre}/model_weights_latest.pth"
+            os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
+            
+            if download_weight_from_gcs(
+                f"{opt.model}/{opt.genre}/model_weights_latest.pth", 
+                checkpoint_path,
+                opt.bucket_name_model_weights
+            ): 
+                checkpoint = torch.load(checkpoint_path, map_location=device)
+                model.load_state_dict(checkpoint["model_state_dict"])
+            else: 
+                raise FileNotFoundError(f"No pre-trained VAE weights found for genre '{opt.genre}' at gs://{opt.bucket_name_model_weights}/{opt.model}/{opt.genre}/model_weights_latest.pth")
+        
         optimizer = torch.optim.Adam(model.parameters(), lr=opt.learning_rate)
+        
         checkpoints = train_vae(
             model,
             train_dataloader,
@@ -157,96 +175,102 @@ def run_training(opt: Opt) -> None:
             for checkpoint in checkpoints:
                 upload_weight_to_gcs(
                     checkpoint,
-                    f"{opt.genre}/vae/{Path(checkpoint).name}",
+                    f"{opt.model}/{opt.genre}/{Path(checkpoint).name}",
                     opt.bucket_name_model_weights,
                 )
             upload_weight_to_gcs(
                 str(latest_checkpoint),
-                f"{opt.genre}/vae/model_weights_latest.pth",
+                f"{opt.model}/{opt.genre}/model_weights_latest.pth",
                 opt.bucket_name_model_weights,
             )
-        return
-
-    generator = Generator(
-        min_pitch=opt.min_pitch, 
-        max_pitch=opt.max_pitch,
-        w=opt.w, 
-        latent_dim=opt.latent_dim, 
-        chord_dim=0,
-        diff=opt.diff
-    ).to(device)
-    
-    conditioner = Conditioner(min_pitch=opt.min_pitch, max_pitch=opt.max_pitch, w=opt.w).to(device)
-    discriminator = Discriminator(
-        min_pitch=opt.min_pitch, 
-        max_pitch=opt.max_pitch, 
-        w=opt.w, 
-        chord_dim=0
-    ).to(device)
-    
-    if opt.fine_tuned:
-        print(f"Attempting to load pre-trained weights for genre '{opt.genre}' from gs://{opt.bucket_name_model_weights}/{opt.genre}/model_weights_latest.pth")
-        checkpoint_path = f"{opt.local_checkpoint_dir}/{opt.genre}/model_weights_latest.pth"
-        os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
-        if download_weight_from_gcs(
-            f"{opt.genre}/model_weights_latest.pth", 
-            checkpoint_path,
-            opt.bucket_name_model_weights
-        ): 
-            checkpoint = torch.load(checkpoint_path, map_location=device)
-            generator.load_state_dict(checkpoint["generator_state_dict"])
-            conditioner.load_state_dict(checkpoint["conditioner_state_dict"])
-            discriminator.load_state_dict(checkpoint["discriminator_state_dict"])
-        else: 
-            raise FileNotFoundError(f"No pre-trained weights found for genre '{opt.genre}' at gs://{opt.bucket_name_model_weights}/{opt.genre}/model_weights_latest.pth")
-    
-    else:
-        generator.apply(weights_init_normal)
-        conditioner.apply(weights_init_normal)
-        discriminator.apply(weights_init_normal)
+            
+        return None 
+    ## GAN training
+    if model_type == "gan":
+        generator = Generator(
+            min_pitch=opt.min_pitch, 
+            max_pitch=opt.max_pitch,
+            w=opt.w, 
+            latent_dim=opt.latent_dim, 
+            chord_dim=0,
+            diff=opt.diff
+        ).to(device)
         
-    generator_optimizer = torch.optim.RMSprop(
-        itertools.chain(generator.parameters(), conditioner.parameters()), 
-        lr=opt.learning_rate
-    )
-    discriminator_optimizer = torch.optim.RMSprop(
-        discriminator.parameters(), 
-        lr=opt.learning_rate * getattr(opt, 'd_lr_scale', 0.5) 
-    )
+        conditioner = Conditioner(min_pitch=opt.min_pitch, max_pitch=opt.max_pitch, w=opt.w).to(device)
+        discriminator = Discriminator(
+            min_pitch=opt.min_pitch, 
+            max_pitch=opt.max_pitch, 
+            w=opt.w, 
+            chord_dim=0
+        ).to(device)
+        
+        if opt.fine_tuned:
+            print(f"Attempting to load pre-trained weights for genre '{opt.genre}' from gs://{opt.bucket_name_model_weights}/{opt.model}/{opt.genre}/model_weights_latest.pth")
+            checkpoint_path = f"{opt.local_checkpoint_dir}/{opt.model}/{opt.genre}/model_weights_latest.pth"
+            os.makedirs(os.path.dirname(checkpoint_path), exist_ok=True)
+            
+            if download_weight_from_gcs(
+                f"{opt.model}/{opt.genre}/model_weights_latest.pth", 
+                checkpoint_path,
+                opt.bucket_name_model_weights
+            ): 
+                checkpoint = torch.load(checkpoint_path, map_location=device)
+                generator.load_state_dict(checkpoint["generator_state_dict"])
+                conditioner.load_state_dict(checkpoint["conditioner_state_dict"])
+                discriminator.load_state_dict(checkpoint["discriminator_state_dict"])
+            else: 
+                raise FileNotFoundError(f"No pre-trained weights found for genre '{opt.genre}' at gs://{opt.bucket_name_model_weights}/{opt.genre}/model_weights_latest.pth")
+        
+        else:
+            generator.apply(weights_init_normal)
+            conditioner.apply(weights_init_normal)
+            discriminator.apply(weights_init_normal)
+            
+        generator_optimizer = torch.optim.RMSprop(
+            itertools.chain(generator.parameters(), conditioner.parameters()), 
+            lr=opt.learning_rate
+        )
+        discriminator_optimizer = torch.optim.RMSprop(
+            discriminator.parameters(), 
+            lr=opt.learning_rate * getattr(opt, 'd_lr_scale', 0.5) 
+        )
+        
+        checkpoints = train(
+            generator,
+            conditioner,
+            discriminator,
+            train_dataloader,
+            eval_dataloader,
+            generator_optimizer,
+            discriminator_optimizer,
+            opt,
+            device
+        )
+        print(f"Training completed for genre '{opt.genre}'. Checkpoints saved locally at {opt.checkpoint_dir}.")
+        
+        if not opt.dev:
+            try:
+                # all_e21_101585_20261118-142115.pth 
+                for checkpoint in checkpoints:
+                    print(f"Uploading checkpoint {checkpoint} to GCS bucket {opt.bucket_name_model_weights}")
+                    ckpt_info = checkpoint.split("_") 
+                    # ckpt_genre = ckpt_info[0]
+                    ckpt_epoch = ckpt_info[1]
+                    ckpt_fm_tag = ckpt_info[2]
+                    ckpt_timestamp = ckpt_info[3].split(".")[0]
+                    
+                    upload_weight_to_gcs(
+                        checkpoint,
+                        f"{opt.model}/{opt.genre}/model_weights_{ckpt_epoch}_{ckpt_fm_tag}_{ckpt_timestamp}.pth",
+                        opt.bucket_name_model_weights
+                    )
+            except Exception as e:
+                LOGGER.error("Error uploading checkpoints to GCS: %s", e)
+                raise 
+        return None
+    else:
+        raise ValueError(f"Unsupported model type '{model_type}'. Expected 'gan' or 'vae'.")
     
-    checkpoints = train(
-        generator,
-        conditioner,
-        discriminator,
-        train_dataloader,
-        eval_dataloader,
-        generator_optimizer,
-        discriminator_optimizer,
-        opt,
-        device
-    )
-    print(f"Training completed for genre '{opt.genre}'. Checkpoints saved locally at {opt.checkpoint_dir}.")
-    
-    if not opt.dev:
-        try:
-            # all_e21_101585_20261118-142115.pth 
-            for checkpoint in checkpoints:
-                print(f"Uploading checkpoint {checkpoint} to GCS bucket {opt.bucket_name_model_weights}")
-                ckpt_info = checkpoint.split("_") 
-                # ckpt_genre = ckpt_info[0]
-                ckpt_epoch = ckpt_info[1]
-                ckpt_fm_tag = ckpt_info[2]
-                ckpt_timestamp = ckpt_info[3].split(".")[0]
-                
-                upload_weight_to_gcs(
-                    checkpoint,
-                    f"{opt.genre}/model_weights_{ckpt_epoch}_{ckpt_fm_tag}_{ckpt_timestamp}.pth",
-                    opt.bucket_name_model_weights
-                )
-        except Exception as e:
-            LOGGER.error("Error uploading checkpoints to GCS: %s", e)
-            raise 
-
 def stage_dataset(stage_dir: Path, dataset_prefix: str, bucket_name: str) -> Path:
     """Download metadata.json and referenced MIDI files from the training data bucket using metadata.json as a guide, and stage them in a temporary directory for training."""
     
