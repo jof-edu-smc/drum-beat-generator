@@ -342,6 +342,14 @@ export default function App() {
           />
         )}
       </main>
+      <a
+        href="https://github.com/jof-edu-smc/drum-beat-generator"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-auto pt-6 text-xs text-slate-400 hover:text-slate-200 underline"
+      >
+        GitHub
+      </a>
     </div>
   );
 }
