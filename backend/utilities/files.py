@@ -6,6 +6,19 @@ import pretty_midi # type: ignore
 from pathlib import Path
 from google.cloud import storage # type: ignore
 
+def download_weight_from_gcs(bucket_name, source_blob_name, local_path):
+    """Downloads an existing model checkpoint from GCS for version resumption."""
+    client = storage.Client()
+    print(f"Attempting to download checkpoint from gs://{bucket_name}/{source_blob_name} to {local_path}")
+    bucket = client.bucket(bucket_name)
+    blob = bucket.blob(source_blob_name)
+    if blob.exists():
+        blob.download_to_filename(local_path)
+        print(f"Successfully downloaded gs://{bucket_name}/{source_blob_name} to {local_path}")
+        return True
+    print(f"No existing checkpoint found at gs://{bucket_name}/{source_blob_name}. Starting fresh.")
+    return False
+
 def _tensor_input_to_matrix(tensor_input):
         if isinstance(tensor_input, list):
             matrices = [t.detach().squeeze().cpu().numpy() for t in tensor_input]

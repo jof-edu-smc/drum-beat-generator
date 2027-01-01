@@ -1,3 +1,5 @@
+# Thanks to https://github.com/hunter-heidenreich/vae for the awesome VAE implentation template! 
+
 from dataclasses import dataclass
 
 import torch # type: ignore

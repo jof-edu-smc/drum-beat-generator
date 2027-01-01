@@ -14,7 +14,8 @@ from google.oauth2 import id_token as google_id_token # type: ignore
 from google.cloud import storage # type: ignore
 from models.gan import Generator, Conditioner
 from models.vae import DrumVAE, DrumVAEConfig
-from utilities.generate import generate_music
+from utilities.gan_gen import generate as generate_gan
+from utilities.vae_gen import generate as generate_vae
 from utilities.files import (
     append_gan_tensor_to_drums,
     save_gan_tensor_to_drums,
@@ -189,7 +190,6 @@ def generate():
                 )
             ).to(DEVICE)
             conditioner = None
-            
         elif MODEL == "gan":
             generator = Generator(
                 min_pitch=MIN_PITCH,
@@ -228,27 +228,28 @@ def generate():
                 raise
         else:
             custom_conditions = None
-        
-        generated_bars = generate_music(
-            generator=generator,
-            conditioner=conditioner,
-            opt=type("Opt", (), {
-                "min_pitch": MIN_PITCH,
-                "max_pitch": MAX_PITCH,
-                "w": W,
-                "latent_dim": LATENT_DIM,
-                "chord_dim": CHORD_DIM,
-                "genre": genre,
-                "model": MODEL,
-            })(),
-            device=DEVICE,
-            is_dev=DEV,
-            NUM_BARS_TO_GENERATE=num_bars,
-            CHORD_PROGRESSION=None,
-            creativity=creativity,
-            custom_conditions=custom_conditions,
-            bucket_name=MODEL_WEIGHTS
-        )
+
+        generation_options = {
+            "genre": genre,
+            "device": DEVICE,
+            "min_pitch": MIN_PITCH,
+            "max_pitch": MAX_PITCH,
+            "w": W,
+            "latent_dim": LATENT_DIM,
+            "num_bars": num_bars,
+            "creativity": creativity,
+            "custom_conditions": custom_conditions,
+            "is_dev": DEV,
+            "bucket_name": MODEL_WEIGHTS,
+        }
+        if MODEL == "vae":
+            generated_bars = generate_vae(generator=generator, **generation_options)
+        else:
+            generated_bars = generate_gan(
+                generator=generator,
+                conditioner=conditioner,
+                **generation_options,
+            )
         
         output_path = (
             str(APP_DIR / f"{midi_filename}.mid")
